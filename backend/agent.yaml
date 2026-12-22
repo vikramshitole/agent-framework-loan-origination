@@ -1,0 +1,41 @@
+# LoanFlow AI — Loan Origination Workflow Agent
+# Declarative agent configuration for Azure AI AgentServer
+# Pattern from: microsoft/agent-framework samples/05-end-to-end/hosted_agents/agents_in_workflow
+
+name: loanflow-verification-workflow
+description: >
+  A workflow agent that processes loan origination by concurrently running
+  three verification agents (KYC, Credit Check, Income Verification) to
+  accelerate applicant assessment for Indian banking operations.
+metadata:
+  authors:
+    - LoanFlow AI Team
+  tags:
+    - Azure AI AgentServer
+    - Microsoft Agent Framework
+    - Workflows
+    - Loan Origination
+    - Indian Banking
+template:
+  name: loanflow-verification-workflow
+  # "hosted" for HOBO (Hosted Agent Build/Orchestration)
+  kind: hosted
+  protocols:
+    - protocol: responses
+  environment_variables:
+    - name: FOUNDRY_PROJECT_ENDPOINT
+      value: ${FOUNDRY_PROJECT_ENDPOINT}
+    - name: FOUNDRY_MODEL
+      value: ${FOUNDRY_MODEL}
+    - name: AZURE_INSTRUMENTATION_KEY
+      value: ${AZURE_INSTRUMENTATION_KEY}
+    - name: ENVIRONMENT
+      value: ${ENVIRONMENT}
+    - name: LOG_LEVEL
+      value: ${LOG_LEVEL}
+    - name: LOG_FORMAT
+      value: ${LOG_FORMAT}
+resources:
+  - kind: model
+    id: gpt-5.4
+    name: chat

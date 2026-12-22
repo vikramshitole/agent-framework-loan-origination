@@ -1,0 +1,28 @@
+# LoanFlow AI — Python Backend
+# FastAPI + Microsoft Agent Framework
+
+fastapi==0.135.3
+uvicorn[standard]==0.44.0
+pydantic==2.12.5
+aiosqlite>=0.20.0
+# Agent Framework packages are pinned to the versions this sample was tested with
+agent-framework-azure-ai==1.0.0rc6
+agent-framework-core==1.0.1
+agent-framework-foundry==1.0.1
+agent-framework-orchestrations==1.0.0b260409
+azure-identity>=1.25.3
+azure-ai-agentserver-agentframework==1.0.0b7
+sse-starlette>=1.6.0
+python-dotenv==1.2.2
+
+# PDF extraction via Azure Document Intelligence
+azure-ai-documentintelligence>=1.0.2
+python-multipart
+
+# Observability + Telemetry
+azure-monitor-opentelemetry==1.8.7
+opentelemetry-api>=1.20.0
+opentelemetry-sdk>=1.20.0
+
+# Optional: regenerate synthetic test PDFs (python generate_test_docs.py)
+reportlab>=4.0
