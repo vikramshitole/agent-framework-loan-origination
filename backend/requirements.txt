@@ -2,7 +2,7 @@
 # FastAPI + Microsoft Agent Framework
 
 fastapi==0.135.3
-uvicorn[standard]==0.44.0
+uvicorn[standard]==0.58.0
 pydantic==2.12.5
 aiosqlite>=0.20.0
 # Agent Framework packages are pinned to the versions this sample was tested with
