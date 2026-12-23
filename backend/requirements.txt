@@ -8,7 +8,7 @@ aiosqlite>=0.20.0
 # Agent Framework packages are pinned to the versions this sample was tested with
 agent-framework-azure-ai==1.0.0rc6
 agent-framework-core==1.0.1
-agent-framework-foundry==1.0.1
+agent-framework-foundry==2.1.0
 agent-framework-orchestrations==1.0.0b260409
 azure-identity>=1.25.3
 azure-ai-agentserver-agentframework==1.0.0b7
