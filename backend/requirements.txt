@@ -13,7 +13,7 @@ agent-framework-orchestrations==1.0.0b260409
 azure-identity>=1.25.3
 azure-ai-agentserver-agentframework==1.0.0b7
 sse-starlette>=1.6.0
-python-dotenv==1.2.2
+python-dotenv==1.2.4
 
 # PDF extraction via Azure Document Intelligence
 azure-ai-documentintelligence>=1.0.2
