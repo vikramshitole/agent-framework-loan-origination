@@ -4,7 +4,7 @@
 fastapi==0.135.3
 uvicorn[standard]==0.44.0
 pydantic==2.12.5
-aiosqlite>=0.20.0
+aiosqlite>=0.22.1
 # Agent Framework packages are pinned to the versions this sample was tested with
 agent-framework-azure-ai==1.0.0rc6
 agent-framework-core==1.0.1
