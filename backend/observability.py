@@ -136,13 +136,14 @@ def _setup_azure_monitor() -> Optional[Any]:
 
     Returns None if no instrumentation key is configured.
     """
-    if not AZURE_INSTRUMENTATION_KEY:
+    connection_string = _app_insights_connection_string()
+    if not connection_string:
         return None
 
     try:
         from azure.monitor.opentelemetry import configure_azure_monitor
 
-        configure_azure_monitor(connection_string=f"InstrumentationKey={AZURE_INSTRUMENTATION_KEY}")
+        configure_azure_monitor(connection_string=connection_string)
         from opentelemetry.trace import get_tracer as otel_get_tracer
 
         tracer = otel_get_tracer(__name__)
@@ -150,6 +151,26 @@ def _setup_azure_monitor() -> Optional[Any]:
     except ImportError:
         logging.warning("Azure Monitor SDK not installed. Skipping Application Insights setup.")
         return None
+    except ValueError as exc:
+        # Bad telemetry config must not take the app (or an eval run) down.
+        logging.warning("Invalid Application Insights connection string, telemetry disabled: %s", exc)
+        return None
+
+
+def _app_insights_connection_string() -> str:
+    """Build the connection string from whichever form is configured.
+
+    Accepts APPLICATIONINSIGHTS_CONNECTION_STRING (the standard variable), or
+    AZURE_INSTRUMENTATION_KEY holding either a full connection string
+    ("InstrumentationKey=...;IngestionEndpoint=...") or just the bare key GUID.
+    """
+    value = (os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING", "")
+             or AZURE_INSTRUMENTATION_KEY).strip().strip('"').strip("'")
+    if not value:
+        return ""
+    if "=" in value:  # already a connection string
+        return value
+    return f"InstrumentationKey={value}"
 
 
 def _setup_agent_framework_otel() -> Any:

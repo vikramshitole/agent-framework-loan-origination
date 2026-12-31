@@ -21,6 +21,7 @@ Pipeline flow:
 from __future__ import annotations
 
 import asyncio
+import re
 import os
 import time
 import uuid
@@ -377,33 +378,62 @@ def _extract_text_content(msg) -> str:
     return str(msg)
 
 
-def _parse_kyc_response(text: str) -> Optional[str]:
-    """Parse KYC verification response from agent. Extract status."""
-    if "verified" in text.lower():
-        if "failed" not in text.lower():
-            return "verified"
+_KYC_NEGATIVE = re.compile(
+    r"\b(not\s+verified|unverified|failed|failure|mismatch|rejected|"
+    r"could\s+not\s+(?:be\s+)?verif\w*|unable\s+to\s+verif\w*)\b",
+    re.IGNORECASE,
+)
+_KYC_POSITIVE = re.compile(
+    r"\bverified\b|\bverification\s+(?:successful|passed|complete[d]?)\b",
+    re.IGNORECASE,
+)
+_CREDIT_SCORE = re.compile(r"score[^0-9]{0,25}(\d{3})\b", re.IGNORECASE)
+_ANNUAL_INCOME = re.compile(
+    r"annual\s+income[^0-9]{0,30}?(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.\d+)?)\s*(lakhs?|lacs?|crores?|cr)?\b",
+    re.IGNORECASE,
+)
+_INCOME_MULTIPLIER = {"lakh": 1e5, "lakhs": 1e5, "lac": 1e5, "lacs": 1e5,
+                      "crore": 1e7, "crores": 1e7, "cr": 1e7}
+
+
+def _parse_kyc_response(text: str) -> str:
+    """Parse KYC status from agent text: 'verified' or 'pending'.
+
+    Any negative phrase wins over a positive one ("not verified", "unverified",
+    "PAN verified but Aadhaar failed" all count as not verified).
+    """
+    if _KYC_NEGATIVE.search(text):
+        return "pending"
+    if _KYC_POSITIVE.search(text):
+        return "verified"
     return "pending"
 
 
 def _parse_credit_response(text: str) -> Optional[int]:
-    """Parse credit score from agent response."""
-    import re
-    match = re.search(r"[Ss]core[:\s]+(\d{3,4})", text)
-    if match:
-        return int(match.group(1))
-    return 700
+    """Parse a CIBIL score (300–900) from agent text. Returns None if not found."""
+    for match in _CREDIT_SCORE.finditer(text):
+        score = int(match.group(1))
+        if 300 <= score <= 900:
+            return score
+    return None
 
 
-def _parse_income_response(text: str) -> float:
-    """Parse annual income from agent response. Returns annual figure."""
-    import re
-    match = re.search(r"[Aa]nnual\s+[Ii]ncome[:\s]+[₹$Rs.]*[\s]*([0-9,]+)", text)
-    if match:
-        try:
-            return float(match.group(1).replace(",", ""))
-        except ValueError:
-            pass
-    return 600000
+def _parse_income_response(text: str) -> Optional[float]:
+    """Parse annual income from agent text. Returns None if not found.
+
+    Handles "Annual income: ₹15,00,000", "annual income of Rs. 1,500,000",
+    "Annual Income: INR 15 lakh".
+    """
+    match = _ANNUAL_INCOME.search(text)
+    if not match:
+        return None
+    try:
+        value = float(match.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    unit = (match.group(2) or "").lower()
+    value *= _INCOME_MULTIPLIER.get(unit, 1)
+    return value if value > 0 else None
 
 
 # ── Concurrent Orchestration ─────────────────────────────────────────────────
@@ -549,7 +579,13 @@ Execute your verification task and report results clearly."""
                 yield SSEEvent(event="chat", data=_chat(AgentType.KYC, f"✅ KYC: {content}").model_dump())
 
             elif "credit" in author_lower:
-                credit_score = _parse_credit_response(content)
+                parsed_score = _parse_credit_response(content)
+                if parsed_score is None:
+                    logger.warning(
+                        "parse_fallback: could not read credit score from credit agent; using default 700"
+                    )
+                    parsed_score = 700
+                credit_score = parsed_score
                 score_cat = 'excellent' if credit_score >= 800 else 'good' if credit_score >= 700 else 'fair' if credit_score >= 600 else 'poor'
                 app.credit_report = CreditBureauReport(
                     bureau='CIBIL',
@@ -565,7 +601,14 @@ Execute your verification task and report results clearly."""
                 yield SSEEvent(event="chat", data=_chat(AgentType.CREDIT, f"📊 Credit: {content}").model_dump())
 
             elif "income" in author_lower:
-                annual_income = _parse_income_response(content)
+                parsed_income = _parse_income_response(content)
+                if parsed_income is None:
+                    logger.warning(
+                        "parse_fallback: could not read annual income from income agent; "
+                        "using applicant-declared income %s", annual_income
+                    )
+                else:
+                    annual_income = parsed_income
                 emp_type_val = getattr(app.applicant, "employment_type", "salaried") or "salaried"
                 if hasattr(emp_type_val, "value"):
                     emp_type_val = emp_type_val.value

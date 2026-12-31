@@ -47,3 +47,6 @@ temp-env*
 *.env.txt
 .env.*
 !.env.example
+
+# Eval run outputs (baselines/ are committed)
+backend/evals/results/

@@ -176,7 +176,7 @@ def _extract_aadhaar_prebuilt(result: Any) -> dict:
     docs = getattr(result, "documents", None) or []
     if not docs:
         logger.warning("prebuilt-idDocument returned no documents for Aadhaar")
-        return data
+        return _fill_aadhaar_gaps_from_text(data, getattr(result, "content", "") or "")
 
     fields = docs[0].fields or {}
 
@@ -190,15 +190,9 @@ def _extract_aadhaar_prebuilt(result: Any) -> dict:
     data["date_of_birth"] = _field_date(fields, "DateOfBirth")
 
     # Gender / Sex
-    sex = _field_str(fields, "Sex")
+    sex = _field_str(fields, "Sex") or _field_str(fields, "Gender")
     if sex:
-        sex_lower = sex.lower().strip()
-        if sex_lower in ("m", "male"):
-            data["gender"] = "male"
-        elif sex_lower in ("f", "female"):
-            data["gender"] = "female"
-        else:
-            data["gender"] = "other"
+        data["gender"] = _normalize_gender(sex)
 
     # Document number → Aadhaar number
     doc_number = _field_str(fields, "DocumentNumber")
@@ -231,6 +225,106 @@ def _extract_aadhaar_prebuilt(result: Any) -> dict:
                 getattr(f, "confidence", 0.0),
                 getattr(f, "content", "")[:60],
             )
+
+    # prebuilt-idDocument often omits Sex and returns only the street line of the
+    # address, so fill any gaps from the card's full OCR text.
+    return _fill_aadhaar_gaps_from_text(data, getattr(result, "content", "") or "")
+
+
+# ── Aadhaar text fallback (gender / city / state / pincode) ─────────────────
+
+_INDIAN_STATES = (
+    "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat",
+    "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh",
+    "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab",
+    "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh",
+    "Uttarakhand", "West Bengal", "Andaman and Nicobar Islands", "Chandigarh",
+    "Dadra and Nagar Haveli and Daman and Diu", "Delhi", "Jammu and Kashmir", "Ladakh",
+    "Lakshadweep", "Puducherry",
+)
+
+
+def _normalize_gender(value: str) -> str:
+    v = value.strip().lower()
+    if v in ("m", "male"):
+        return "male"
+    if v in ("f", "female"):
+        return "female"
+    return "other" if v else ""
+
+
+def _latin_only(text: str) -> str:
+    """Drop Devanagari/other non-ASCII script and stray separators from a value."""
+    text = re.sub(r"[^\x20-\x7E]", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip(" /:-|")
+
+
+def _labeled_value(content: str, label: str) -> str:
+    """Value printed next to (or on the line after) an English label such as 'City'.
+
+    Handles bilingual labels like 'City / शहर Pune' and table cells where the
+    label and value land on separate lines.
+    """
+    lines = content.replace("\r", "").splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(rf"\s*\|?\s*{label}\b(.*)$", line, re.IGNORECASE)
+        if not m:
+            continue
+        value = _latin_only(m.group(1))
+        if value:
+            return value
+        for nxt in lines[i + 1:i + 3]:
+            value = _latin_only(nxt)
+            if value:
+                return value
+    return ""
+
+
+def _find_state(text: str) -> str:
+    for state in sorted(_INDIAN_STATES, key=len, reverse=True):  # longest first
+        if re.search(rf"\b{re.escape(state)}\b", text, re.IGNORECASE):
+            return state
+    return ""
+
+
+def _city_before_state(address: str, state: str) -> str:
+    """'..., Kothrud, Pune, Maharashtra - 411001' -> 'Pune'."""
+    parts = [p.strip() for p in re.split(r"[,\n]", address) if p.strip()]
+    for i, part in enumerate(parts):
+        if state.lower() in part.lower() and i > 0:
+            city = re.sub(r"^(?:Dist(?:rict)?|VTC|PO)\s*[:.-]?\s*", "", parts[i - 1], flags=re.IGNORECASE)
+            city = re.sub(r"\d", "", city).strip(" -")
+            if city:
+                return city
+    return ""
+
+
+def _fill_aadhaar_gaps_from_text(data: dict, content: str) -> dict:
+    """Fill empty gender/city/state/pincode from the Aadhaar's OCR text. Never overwrites."""
+    if not content:
+        return data
+    address = data.get("address", "")
+
+    if not data.get("gender"):
+        g = _labeled_value(content, r"(?:Gender|Sex)")
+        m = re.search(r"\b(female|male|transgender)\b", g or content, re.IGNORECASE)
+        if m:
+            data["gender"] = _normalize_gender(m.group(1))
+
+    if not data.get("pincode"):
+        m = re.search(r"\b(?:Pin\s*Code|Pincode|PIN)\D{0,40}?(\d{6})\b", content, re.IGNORECASE)
+        m = m or re.search(r"\b(\d{6})\b", address)  # e.g. '..., Maharashtra - 411001'
+        if m:
+            data["pincode"] = m.group(1)
+
+    if not data.get("state"):
+        data["state"] = _find_state(_labeled_value(content, "State")) or _find_state(address)
+
+    if not data.get("city"):
+        data["city"] = _labeled_value(content, r"(?:City|District)") or (
+            _city_before_state(address, data["state"]) if data.get("state") else ""
+        )
 
     return data
 
@@ -410,7 +504,7 @@ async def tool_extract_document_data(
     """Extract structured applicant information from Aadhaar and Form 16 document content.
 
     From Aadhaar: full name, date of birth, gender, address, city, state, pincode, aadhaar number.
-    From Form 16: PAN number, employer name, annual income (gross total income), employment type.
+    From Form 16: PAN number, employer name, annual income (Gross Salary, Part B row 1), employment type.
     """
     result = _regex_extract_form16(form16_text)
     return json.dumps(result, indent=2)
@@ -429,25 +523,31 @@ def _regex_extract_form16(form16_text: str) -> dict:
 
     data["employee_name"] = _extract_labeled_value(
         text,
-        r"Name\s+of\s+the\s+Employee.*?:\s*([^\n]+)",
+        r"Name\s+of\s+the\s+Employee(?:\s*\([^)\n]*\))?\s*:?[ \t]*([^\n]+)",
     )
 
     pan_match = re.search(r"\b([A-Z]{5}[0-9]{4}[A-Z])\b", text)
     if pan_match:
         data["pan_number"] = pan_match.group(1)
 
-    income_match = re.search(
-        r"(?:Gross\s+Total\s+Income|Total\s+Income|Gross\s+Salary)[:\s]*[₹Rs.\s]*([\d,]+(?:\.\d{2})?)",
-        text, re.IGNORECASE,
-    )
-    if income_match:
-        try:
-            data["annual_income"] = float(income_match.group(1).replace(",", ""))
-        except ValueError:
-            pass
+    # Annual income = Gross Salary (Part B row 1). Labels are tried in priority order;
+    # Gross Total Income is only a last resort for forms with no Gross Salary row.
+    amount = r"[:\s]*[₹Rs.\s]*([\d,]+(?:\.\d{2})?)"
+    for label in (r"Gross\s+Salary", r"Salary\s+as\s+per\s+section\s+17\s*\(1\)", r"Gross\s+Total\s+Income"):
+        income_match = re.search(label + amount, text, re.IGNORECASE)
+        if income_match:
+            try:
+                data["annual_income"] = float(income_match.group(1).replace(",", ""))
+                break
+            except ValueError:
+                continue
 
     employer_match = re.search(
-        r"(?:Name\s+(?:and\s+address\s+)?of\s+the\s+(?:Employer|Deductor))[:\s]*([^\n]+)",
+        # The label is often "Name and address of the Employer (Deductor)"; consume the
+        # bracketed suffix so it isn't returned as part of the name. [:\s]* also lets
+        # the value start on the next line when the PDF wraps it.
+        r"Name\s+(?:and\s+address\s+)?of\s+the\s+(?:Employer|Deductor)"
+        r"(?:\s*\((?:Employer|Deductor)\))?[:\s]*([^\n]+)",
         text, re.IGNORECASE,
     )
     if employer_match:
@@ -483,6 +583,11 @@ Return your final answer as valid JSON with exactly these fields:
   "annual_income": <number>,
   "employment_type": "salaried"
 }
+
+annual_income is the GROSS SALARY: Form 16 Part B, row 1 "Gross Salary" (salary as per
+section 17(1)), before any exemptions or deductions. Do NOT use "Gross Total Income",
+"Income chargeable under Salaries" or "Total Taxable Income"; those are lower, post-deduction
+figures. Return it as a plain number in rupees (e.g. 1500000), with no commas or currency.
 
 Be precise. Use the structured Aadhaar fields directly. Extract Form 16 values from the Markdown. Do not invent data."""
 
