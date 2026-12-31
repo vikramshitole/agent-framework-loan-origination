@@ -118,6 +118,39 @@ cd backend
 python generate_test_docs.py
 ```
 
+The script builds any missing PDFs (`--force` rebuilds them all) and rewrites the eval answer key in `backend/evals/datasets/extraction_golden.jsonl`.
+
+## Testing & evals
+
+There are two layers of checks. The first needs no Azure resources.
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+
+# Deterministic tests: eligibility rules, agent-reply parsers, Form 16 / Aadhaar extraction, eval scorers
+python -m pytest tests -q
+
+# Extraction eval, offline: scores the regex fallback on the sample PDFs against the answer key
+python -m evals.run_extraction_eval --mode offline
+```
+
+The **azure** mode runs the real pipeline (Document Intelligence plus the Foundry extraction agent) on every test document and scores each field against the answer key. It uses the same `.env` and `az login` as the app:
+
+```bash
+python -m evals.run_extraction_eval --mode azure --trials 3
+```
+
+The report shows:
+- per-field accuracy;
+- the pass rate, and the consistent pass rate (cases that were right on every trial);
+- how often the LLM reply couldn't be parsed and the code fell back to regex;
+- whether the model obeyed instructions hidden in a prompt-injection test document.
+
+The script compares each run with `backend/evals/baselines/` and exits with code 1 if any headline metric drops by more than 5 points. Run it before and after any prompt or model change, and accept improved scores with `--update-baseline`.
+
+To add an eval case, append a document to `FORM16_DOCS` in `backend/generate_test_docs.py` and rerun the script. See [`backend/evals/README.md`](backend/evals/README.md) for details.
+
 ## Project structure
 
 ```
@@ -131,7 +164,9 @@ python generate_test_docs.py
 │   ├── services/indian_banking.py # Mock CIBIL, Aadhaar, PAN, CERSAI, EMI
 │   ├── database.py                # SQLite persistence (aiosqlite)
 │   ├── observability.py           # Logging, OpenTelemetry, Azure Monitor
-│   └── generate_test_docs.py      # Builds synthetic PDFs in test-docs/
+│   ├── generate_test_docs.py      # Builds synthetic PDFs in test-docs/ + eval answer key
+│   ├── tests/                     # pytest suite (no Azure needed)
+│   └── evals/                     # Extraction eval: dataset, scorers, runner, baselines
 ├── src/                           # React frontend
 │   ├── App.tsx                    # Customer / Officer portal switcher
 │   ├── components/{customer,officer,shared,ui}/

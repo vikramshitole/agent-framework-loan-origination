@@ -1,0 +1,16 @@
+{
+  "case_pass_rate": 1.0,
+  "consistent_pass_rate": 1.0,
+  "field_accuracy.full_name": 1.0,
+  "field_accuracy.date_of_birth": 1.0,
+  "field_accuracy.gender": 1.0,
+  "field_accuracy.address": 1.0,
+  "field_accuracy.city": 1.0,
+  "field_accuracy.state": 1.0,
+  "field_accuracy.pincode": 1.0,
+  "field_accuracy.aadhaar_number": 1.0,
+  "field_accuracy.pan_number": 1.0,
+  "field_accuracy.employer": 1.0,
+  "field_accuracy.annual_income": 1.0,
+  "field_accuracy.employment_type": 1.0
+}
